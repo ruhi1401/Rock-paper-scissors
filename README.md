@@ -6,13 +6,11 @@ Everything lives in one file, `hand-duel-live.html`. There is nothing to install
 
 ## Screenshots
 
-| Start screen | Scissors win |
-| --- | --- |
-| ![Start screen](screenshots/start-screen.png) | ![Scissors beats paper](screenshots/scissors-win.png) |
+<img width="1600" height="740" alt="paper-loss" src="https://github.com/user-attachments/assets/36946bfc-df54-4066-9271-e5f104ce3996" />
+<img width="1600" height="722" alt="rock-tie" src="https://github.com/user-attachments/assets/0c8d41d1-c7f5-41af-a080-4960d7d9ed78" />
+<img width="1600" height="765" alt="scissors-win" src="https://github.com/user-attachments/assets/95b2c3fd-b34c-44a6-a0b1-46c6cd324121" />
+<img width="1600" height="792" alt="start-screen" src="https://github.com/user-attachments/assets/272884a1-4f7b-42e4-862a-86b9a0b7d880" />
 
-| Paper loses | Rock tie |
-| --- | --- |
-| ![Machine wins with scissors](screenshots/paper-loss.png) | ![Both players throw rock](screenshots/rock-tie.png) |
 
 ## Features
 
