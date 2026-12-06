@@ -97,6 +97,3 @@ Works in current versions of Chrome and Edge. Other modern browsers may work but
 - **Opponent difficulty:** change the `0.25` random-move chance in `machineMove()`. Raise it for an easier opponent and lower it for a harder one.
 - **Countdown speed:** change the `750` millisecond delay in the countdown loop inside `roundInner()`.
 
-## License
-
-Add a license of your choice, such as MIT, before publishing.
