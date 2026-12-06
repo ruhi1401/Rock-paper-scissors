@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hand Duel Live</title>
+<style>
+:root{--bg:#14131a;--panel:#1d1c25;--fg:#efecf3;--muted:#9a95a3;--line:#33313d;--you:#4fc3a1;--cpu:#ff8a6b;--gold:#e8b94a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px 16px 40px}
+.wrap{max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+header{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px}
+h1{margin:0;font-size:clamp(28px,6vw,40px);letter-spacing:-.02em;line-height:1}
+.sub{margin:6px 0 0;color:var(--muted)}
+.score{display:flex;gap:18px;font-variant-numeric:tabular-nums;text-align:center}
+.score b{display:block;font-size:28px;line-height:1}
+.score span{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.arena{display:grid;grid-template-columns:1.3fr 1fr;gap:12px}
+@media(max-width:620px){.arena{grid-template-columns:1fr}}
+.side{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.side h2{margin:0;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.stage{position:relative;aspect-ratio:4/3;border-radius:10px;background:#0c0b10;overflow:hidden;display:grid;place-items:center}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.cpu .stage svg{width:46%;color:var(--cpu)}
+.hud{position:absolute;left:8px;bottom:8px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 10px;font-weight:600;z-index:2}
+.count{position:absolute;inset:0;display:grid;place-items:center;font-size:clamp(64px,16vw,120px);font-weight:800;color:var(--gold);z-index:3;text-shadow:0 2px 20px #000;pointer-events:none}
+.ph{color:var(--muted);text-align:center;padding:14px;z-index:1}
+.verdict{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-height:78px;display:flex;flex-direction:column;justify-content:center}
+.verdict strong{font-size:22px}
+.verdict p{margin:0;color:var(--muted)}
+.verdict.win strong{color:var(--you)}.verdict.lose strong{color:var(--cpu)}.verdict.tie strong{color:var(--gold)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 18px;cursor:pointer;background:var(--you);color:#10261f}
+button.alt{background:var(--panel);color:var(--fg);border:1px solid var(--line)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.spacer{flex:1}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Hand Duel Live</h1>
+      <p class="sub">Start the camera, press Play, and throw on "Shoot". The machine learns your habits.</p>
+    </div>
+    <div class="score" aria-live="polite">
+      <div><b id="sy">0</b><span>You</span></div>
+      <div><b id="st">0</b><span>Ties</span></div>
+      <div><b id="sc">0</b><span>Machine</span></div>
+    </div>
+  </header>
+
+  <section class="arena">
+    <div class="side">
+      <h2>Your hand (live)</h2>
+      <div class="stage">
+        <div class="ph" id="camMsg">Camera is off.</div>
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="hud" id="seen" hidden></div>
+        <div class="count" id="count"></div>
+      </div>
+    </div>
+    <div class="side cpu">
+      <h2>Machine</h2>
+      <div class="stage" id="cpuStage"><div class="ph">Waiting for your throw.</div></div>
+    </div>
+  </section>
+
+  <div class="verdict" id="verdict" role="status"><strong>Ready.</strong><p>Start the camera to begin.</p></div>
+
+  <div class="row">
+    <button id="startCam">Start camera</button>
+    <button id="play" disabled>Play a round</button>
+    <label class="row"><input type="checkbox" id="auto"> Keep playing automatically</label>
+    <span class="spacer"></span>
+    <button class="alt" id="reset">Reset score</button>
+  </div>
+</div>
+
+<script type="module">
+import {HandLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const WASM="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const MODEL="https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const ICON={
+  rock:'<svg viewBox="0 0 64 64" fill="currentColor"><path d="M14 30c0-5 3-8 7-8h2c1-3 3-5 7-5s6 2 7 5c4-1 8 1 8 6v2c3 1 5 4 5 8 0 8-6 16-17 16S14 46 14 36z"/></svg>',
+  paper:'<svg viewBox="0 0 64 64" fill="currentColor"><rect x="12" y="8" width="8" height="30" rx="4"/><rect x="22" y="4" width="8" height="34" rx="4"/><rect x="32" y="4" width="8" height="34" rx="4"/><rect x="42" y="9" width="8" height="29" rx="4"/><path d="M12 32h38v6c0 10-6 18-19 18S12 46 12 38z"/><path d="M8 32c-3 0-4 4-2 7l8 12 5-3-7-10z"/></svg>',
+  scissors:'<svg viewBox="0 0 64 64" fill="currentColor"><path d="M24 6l9 24-6 2-9-24z"/><path d="M40 6l-9 24 6 2 9-24z"/><circle cx="22" cy="48" r="9" fill="none" stroke="currentColor" stroke-width="5"/><circle cx="42" cy="48" r="9" fill="none" stroke="currentColor" stroke-width="5"/></svg>'
+};
+const MOVES=["rock","paper","scissors"];
+const BEATS={rock:"scissors",paper:"rock",scissors:"paper"};
+const COUNTER={rock:"paper",paper:"scissors",scissors:"rock"};
+const $=id=>document.getElementById(id);
+const video=$("video"),canvas=$("overlay"),ctx=canvas.getContext("2d");
+
+let landmarker=null,running=false,recent=[],roundBusy=false;
+let score={y:0,t:0,c:0},last=null;
+const trans={rock:{rock:0,paper:0,scissors:0},paper:{rock:0,paper:0,scissors:0},scissors:{rock:0,paper:0,scissors:0}};
+const freq={rock:0,paper:0,scissors:0};
+
+function message(head,line,cls){
+  const v=$("verdict");v.className="verdict "+(cls||"");v.innerHTML="";
+  const s=document.createElement("strong");s.textContent=head;
+  const p=document.createElement("p");p.textContent=line;v.append(s,p);
+}
+
+/* Gesture from landmarks: a finger counts as extended when its tip is farther
+   from the wrist than its middle joint. Thumb is ignored. */
+/* Distances are measured in pixels (not normalized units) and compared with the
+   knuckle distance, so a curled finger reads as folded however the hand is turned. */
+function classify(lm){
+  const W=video.videoWidth||640,H=video.videoHeight||480;
+  const d=(a,b)=>Math.hypot((a.x-b.x)*W,(a.y-b.y)*H);
+  const w=lm[0],size=d(w,lm[9])||1;
+  const ratios=[8,12,16,20].map(t=>d(lm[t],w)/size);
+  dbg=ratios.map(x=>x.toFixed(1)).join(" ");
+  const ext=ratios.map(x=>x>1.55);
+  const [i,m,r,p]=ext,n=ext.filter(Boolean).length;
+  if(i&&m&&!r&&!p)return "scissors";
+  if(n>=3)return "paper";
+  return "rock";
+}
+let dbg="";
+const CONN=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function draw(lm){
+  canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!lm)return;
+  ctx.strokeStyle="#4fc3a1";ctx.lineWidth=3;
+  for(const [a,b] of CONN){ctx.beginPath();ctx.moveTo(lm[a].x*canvas.width,lm[a].y*canvas.height);ctx.lineTo(lm[b].x*canvas.width,lm[b].y*canvas.height);ctx.stroke()}
+  ctx.fillStyle="#e8b94a";
+  for(const p of lm){ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,4,0,7);ctx.fill()}
+}
+
+let lastTs=-1;
+function loop(){
+  if(!running)return;
+  if(video.readyState>=2&&video.currentTime!==lastTs){
+    lastTs=video.currentTime;
+    try{
+      const res=landmarker.detectForVideo(video,performance.now());
+      const lm=res.landmarks&&res.landmarks[0];
+      draw(lm);
+      const g=lm?classify(lm):null;
+      recent.push({g,t:performance.now()});if(recent.length>40)recent.shift();
+      const hud=$("seen");
+      hud.hidden=false;
+      hud.textContent=g?"Seeing "+g+"  ["+dbg+"]":"No hand detected";
+    }catch(e){console.error(e)}
+  }
+  requestAnimationFrame(loop);
+}
+function stableGesture(since){
+  const tally={};
+  for(const e of recent)if(e.g&&e.t>=since-300)tally[e.g]=(tally[e.g]||0)+1;
+  const best=Object.entries(tally).sort((a,b)=>b[1]-a[1])[0];
+  return best&&best[1]>=3?best[0]:null;
+}
+
+function machineMove(){
+  const t=last?trans[last]:freq;
+  const total=MOVES.reduce((n,m)=>n+t[m],0);
+  if(total<2||Math.random()<0.25)return MOVES[Math.floor(Math.random()*3)];
+  return COUNTER[MOVES.reduce((a,b)=>t[b]>t[a]?b:a)];
+}
+const cap=s=>s[0].toUpperCase()+s.slice(1);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function round(){
+  if(roundBusy||!running)return;
+  roundBusy=true;$("play").disabled=true;
+  try{await roundInner()}
+  catch(e){console.error(e);message("Something went wrong.","Press Play a round to try again.")}
+  finally{roundBusy=false;$("play").disabled=false;$("count").textContent=""}
+  if($("auto").checked&&running){await sleep(1800);if($("auto").checked)round()}
+}
+async function roundInner(){
+  $("cpuStage").innerHTML='<div class="ph">Get ready…</div>';
+  for(const n of ["3","2","1"]){$("count").textContent=n;await sleep(750)}
+  $("count").textContent="Shoot!";
+  let you=null;const t0=performance.now();
+  while(performance.now()-t0<1800){await sleep(60);you=stableGesture(t0);if(you)break}
+  $("count").textContent="";
+  if(!you){
+    $("cpuStage").innerHTML='<div class="ph">I could not see your throw. Try again.</div>';
+    message("No clear gesture.","Hold one hand up, fully in frame, and try again. Nothing was counted.");
+  }else{
+    const cpu=machineMove();
+    $("cpuStage").innerHTML=ICON[cpu];
+    let cls,head,line;
+    if(you===cpu){cls="tie";head="Tie.";line="Both threw "+you+".";score.t++}
+    else if(BEATS[you]===cpu){cls="win";head="You win.";line=cap(you)+" beats "+cpu+".";score.y++}
+    else{cls="lose";head="Machine wins.";line=cap(cpu)+" beats "+you+".";score.c++}
+    if(last)trans[last][you]++;freq[you]++;last=you;
+    message(head,"You threw "+you+". "+line,cls);
+    $("sy").textContent=score.y;$("st").textContent=score.t;$("sc").textContent=score.c;
+  }
+}
+
+$("startCam").addEventListener("click",async()=>{
+  $("startCam").disabled=true;
+  try{
+    $("camMsg").textContent="Loading hand tracker…";
+    const fs=await FilesetResolver.forVisionTasks(WASM);
+    landmarker=await HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:MODEL},runningMode:"VIDEO",numHands:1,minHandDetectionConfidence:0.4,minHandPresenceConfidence:0.4,minTrackingConfidence:0.4});
+    $("camMsg").textContent="Waiting for camera permission…";
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:640,height:480},audio:false});
+    video.srcObject=stream;await video.play();
+    $("camMsg").hidden=true;running=true;$("play").disabled=false;
+    $("startCam").textContent="Camera on";
+    message("Camera is live.","Hold your hand in frame, then press Play a round.");
+    loop();
+  }catch(err){
+    $("startCam").disabled=false;
+    $("camMsg").textContent="Could not start.";
+    const denied=err&&err.name==="NotAllowedError";
+    message(denied?"Camera permission was denied.":"Could not start the camera.",
+      denied?"Allow camera access for this page in your browser, then press Start camera again.":"Check your connection (the tracker loads from a CDN) and that no other app is using the camera.");
+  }
+});
+$("play").addEventListener("click",round);
+$("reset").addEventListener("click",()=>{
+  score={y:0,t:0,c:0};last=null;
+  for(const a of MOVES){freq[a]=0;for(const c of MOVES)trans[a][c]=0}
+  ["sy","st","sc"].forEach(i=>$(i).textContent="0");
+  $("cpuStage").innerHTML='<div class="ph">Waiting for your throw.</div>';
+  message("Ready.","Score and the machine's memory are cleared.");
+});
+</script>
+</body>
+</html>
